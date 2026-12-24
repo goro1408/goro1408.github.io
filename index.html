@@ -180,9 +180,12 @@ const bad=mk(.22,t=>nt(t,.092,TA)+nt(t-.107,.092,TA));
 const note=(t,d,L,E,r)=>{if(t<0||t>d+r)return 0;const w=TP*t,ring=E.reduce((q,f)=>q+Math.sin(w*f),0)*.065;return t<d?L.reduce((q,[f,g,p])=>q+Math.sin(w*f+p)*g,0)*Math.min(1,t/.0009,(d-t)/.0008+.02)+ring*Math.exp(-t/.0018)*Math.min(1,t/.0009):ring*Math.min(1,(d+r-t)/.0015)};
 const good=mk(.175,t=>1.4*(note(t,.0835,[[1989.4,.264,.27],[1326.2,.034,2.54],[3315.7,.029,.41],[663.1,.011,-1.74]],[1422,1863],.0065)+note(t-.1062,.0564,[[2981,.255,-.77],[1987.2,.033,-2.37],[993.7,.011,2.07]],[2141,2789],.0045)));
 return{text,move,sel,boot:bo,fan,bad,good}};
-const SRT=44100;let raw;const make=()=>raw||=synth(SRT);setTimeout(make,250);let out,B,fanG,txt,gest=0;
-const start=()=>{try{if(!ac){try{navigator.audioSession.type='playback'}catch{}ac=new(window.AudioContext||window.webkitAudioContext)();out=ac.createGain();out.gain.value=1;const c=ac.createDynamicsCompressor();c.threshold.value=-3;c.knee.value=3;c.ratio.value=6;out.connect(c).connect(ac.destination);const s=make(),b=a=>{const q=ac.createBuffer(1,a.length,SRT);q.getChannelData(0).set(a);return q};B={};for(const k in s)B[k]=Array.isArray(s[k])?s[k].map(b):b(s[k])}
-const a=ac;if(a.state!=='running')a.resume().then(()=>ac===a&&humSet());else humSet()}catch{}};
+const SRT=44100;let raw,rdy;// The sounds take a few seconds to compute on a slow phone. A worker does it in the background, so the page never freezes and the first tap always answers.
+const make=()=>rdy||=new Promise(ok=>{const slow=()=>setTimeout(()=>ok(raw=synth(SRT)),1500);try{const u=URL.createObjectURL(new Blob(['const synth='+synth+';postMessage(synth('+SRT+'))'],{type:'text/javascript'})),w=new Worker(u),fin1=()=>{w.terminate();URL.revokeObjectURL(u)};w.onmessage=e=>{fin1();ok(raw=e.data)};w.onerror=e=>{e.preventDefault();fin1();slow()}}catch{slow()}});make();let out,B,fanG,txt,gest=0;
+const load=()=>{const b=a=>{const q=ac.createBuffer(1,a.length,SRT);q.getChannelData(0).set(a);return q};B={};for(const k in raw)B[k]=Array.isArray(raw[k])?raw[k].map(b):b(raw[k])};
+const start=()=>{try{if(!ac){try{navigator.audioSession.type='playback'}catch{}ac=new(window.AudioContext||window.webkitAudioContext)();out=ac.createGain();out.gain.value=1;const c=ac.createDynamicsCompressor();c.threshold.value=-3;c.knee.value=3;c.ratio.value=6;out.connect(c).connect(ac.destination);}
+const a=ac;if(!B){if(raw)load();else make().then(()=>{if(ac===a&&!B){load();if(a.state==='running')humSet()}})}
+if(a.state!=='running')a.resume().then(()=>ac===a&&humSet());else humSet()}catch{}};
 // iPhones stop a page's sound when you leave it, and often will not restart that sound engine. So leaving closes it, coming back builds a new one, and the next tap starts it if the browser wants a tap first.
 let lv,away=false,dead=false;const drop=()=>{const a=ac;ac=null;out=B=fanG=txt=mv=pd=null;dead=false;try{a?.close().catch(()=>{})}catch{}};
 const leave=()=>{if(!ac||away)return;away=true;hush();scroll(false);if(fanG){fanG.gain.cancelScheduledValues(ac.currentTime);fanG.gain.setTargetAtTime(0,ac.currentTime,.05)}clearTimeout(lv);lv=setTimeout(drop,1200)};
@@ -190,15 +193,16 @@ const back2=()=>{if(!away||document.hidden)return;away=false;clearTimeout(lv);dr
 // Every tap also checks that sound is really running. If not, the next tap builds a new engine.
 const unlock=()=>{gest=Date.now();if(!snd)return;if(away)back2();if(dead)drop();start();const a=ac,t=a?.currentTime;setTimeout(()=>{if(a&&ac===a&&!away)dead=a.state!=='running'||a.currentTime===t},700)};
 const src=(b,at=0,g=1,loop=false,off=0)=>{const s=ac.createBufferSource(),v=ac.createGain();s.buffer=b;s.loop=loop;v.gain.value=g;s.connect(v).connect(out);s.start(ac.currentTime+at,off);return[s,v]};
-const play1=fn=>{if(!snd||!ac)return;if(ac.state==='running')fn();else if(Date.now()-gest<400){const a=ac;a.resume().then(()=>ac===a&&fn())}};
+const play1=fn=>{if(!snd||!ac||!B)return;if(ac.state==='running')fn();else if(Date.now()-gest<400){const a=ac;a.resume().then(()=>ac===a&&fn())}};
 let last=0;const vary=()=>{let k;do k=Math.floor(Math.random()*5);while(k===last);return last=k};
 let mv;const single=()=>play1(()=>{mv=src(B.move[vary()])});
 const multi=()=>play1(()=>{src(B.move[vary()],0,.8);src(B.move[vary()],.034,.75)});
 let selAt=-1;const enter=()=>play1(()=>{selAt=ac.currentTime;if(mv){mv[1].gain.setTargetAtTime(0,selAt,.003);mv=null}src(B.sel[Math.floor(Math.random()*3)])});
 let want=false;const scroll=on=>{want=on;if(!on){if(txt){const[s,v]=txt;txt=null;v.gain.setTargetAtTime(0,ac.currentTime,.004);s.stop(ac.currentTime+.04)}return}play1(()=>{if(!want||txt)return;txt=src(B.text,Math.max(.02,selAt+.13-ac.currentTime),1,true)})};
 const good=()=>play1(()=>src(B.good,.17)),bad=()=>play1(()=>src(B.bad,.12));
-const humSet=(slow)=>{const on=snd&&!R.classList.contains('off');if(!fanG){const f=src(B.fan,0,0,true);fanG=f[1]}fanG.gain.cancelScheduledValues(ac.currentTime);fanG.gain.setTargetAtTime(on?.05:0,ac.currentTime,on?(slow?.7:.3):.12)};
-let pd;const hush=()=>{if(pd){pd[1].gain.setTargetAtTime(0,ac.currentTime,.015);pd[0].stop(ac.currentTime+.12);pd=null}};const power=(quick)=>{const on=!R.classList.contains('off'),t=performance.now();play1(()=>{hush();if(on&&!calm&&!quick){const late=(performance.now()-t)/1e3;pd=src(B.boot,0,.36,false,late)}else src(B.sel[0]);humSet(on)})};
+const humSet=(slow)=>{if(!B)return;const on=snd&&!R.classList.contains('off');if(!fanG){const f=src(B.fan,0,0,true);fanG=f[1]}fanG.gain.cancelScheduledValues(ac.currentTime);fanG.gain.setTargetAtTime(on?.05:0,ac.currentTime,on?(slow?.7:.3):.12)};
+let pd;const hush=()=>{if(pd){pd[1].gain.setTargetAtTime(0,ac.currentTime,.015);pd[0].stop(ac.currentTime+.12);pd=null}};// If the start-up sound is not ready at the tap, the picture starts anyway and the sound joins at the right moment.
+const power=(quick)=>{const on=!R.classList.contains('off'),t=performance.now(),a=ac,run=()=>play1(()=>{hush();if(on&&!quick){const late=(performance.now()-t)/1e3;pd=src(B.boot,0,.36,false,late)}else src(B.sel[0]);humSet(on)});if(B)run();else if(on&&!quick)make().then(()=>{if(ac===a&&R.classList.contains('booting')&&performance.now()-t<15e3)run()})};
 for(const e of['pointerdown','pointerup','click','keydown'])addEventListener(e,unlock,true);
 document.addEventListener('visibilitychange',()=>document.hidden?leave():back2());addEventListener('pagehide',leave);addEventListener('pageshow',back2);
 // On the real site, links to other sites open in a new tab, so the portfolio stays open. In the preview frame, the viewer does this itself.
@@ -240,17 +244,18 @@ const L=['COPYRIGHT 2026 O. DEL VALLE SANCHEZ','LOADER V1.1','64K RAM SYSTEM','3
 B.innerHTML='<button type="button" class="skip">Skip</button><div class="dump" aria-hidden="true"></div><div class="os" aria-hidden="true" hidden><p class="os1"></p><div class="os2"></div></div><div class="ini" aria-hidden="true" hidden><svg viewBox="0 0 120 150" aria-hidden="true"><path class="shk" d="M34 66V42a26 26 0 0 1 52 0v24"/><rect x="18" y="66" width="84" height="70" rx="9"/><circle cx="60" cy="101" r="21"/><g class="dial"><path d="M60 84v9M60 109v9M43 101h9M68 101h9"/></g><path class="tk" d="M47 102l9 10 18-22"/></svg><p></p></div>';
 const q=c=>B.querySelector(c),dump=q('.dump'),os=q('.os'),o2=q('.os2'),ini=q('.ini'),ip=q('.ini p'),dial=q('.dial');dump.textContent=d;q('.os1').textContent=st+' ORLANDO OS V7.1.0.8 '+st;
 const dh=dump.offsetHeight,vh=B.offsetHeight,all=L.join('\n'),cur='<i class="cur"></i>';let ph=-1,kn=-1;
-const end=sk=>{if(ended)return;ended=1;cancelAnimationFrame(raf);bend=null;removeEventListener('pointerdown',skp);removeEventListener('keydown',skp);if(sk)hush();B.textContent='';R.classList.remove('booting','roll','settle')};
-const menu=()=>{R.classList.remove('booting');show(1);fin?.()},skp=e=>{if(e.target.closest?.('.ctl'))return;if(e.type==='keydown'&&['Shift','Control','Alt','Meta','Tab'].includes(e.key))return;e.preventDefault();e.stopPropagation();if(e.type==='pointerdown'){const no=c=>{c.preventDefault();c.stopImmediatePropagation();off()},off=()=>{removeEventListener('click',no,true);removeEventListener('pointerdown',off,true)};addEventListener('click',no,true);setTimeout(()=>addEventListener('pointerdown',off,true),0)}end(1);menu()};
-bend=()=>end(1);setTimeout(()=>{if(!ended){addEventListener('pointerdown',skp);addEventListener('keydown',skp)}},60);
+const end=sk=>{if(ended)return;ended=1;cancelAnimationFrame(raf);bend=null;removeEventListener('keydown',skp);if(sk)hush();B.textContent='';R.classList.remove('booting','roll','settle')};
+const menu=()=>{R.classList.remove('booting');show(1);fin?.()},skp=e=>{if(e.type==='keydown'&&e.key!=='Escape')return;e.preventDefault();e.stopPropagation();end(1);menu()};// Only the Skip button or Escape ends the start-up. A second tap on the screen does not.
+q('.skip').onclick=skp;
+bend=()=>end(1);addEventListener('keydown',skp);
 const step=now=>{const t=(now-t0)/1e3;
-if(t<5.08){dump.style.transform=`translateY(${Math.round(vh-(vh+dh)*Math.max(0,t-.05)/4.12)}px)`}
+if(t<5.08){if(!calm||ph<0){ph=0;dump.style.transform=calm?'none':`translateY(${Math.round(vh-(vh+dh)*Math.max(0,t-.05)/4.12)}px)`}}
 else if(t<10.4){if(ph<1){ph=1;dump.remove();os.hidden=false}
-const n=Math.floor(all.length*Math.min(1,(t-5.08)/3.47)),k=t<9.85?0:Math.min(13,Math.floor((t-9.85)/.0408)+1);if(n!==kn){kn=n;o2.innerHTML=all.slice(0,n).split('\n').map((l,i,x)=>'<p>'+l+(i===x.length-1?cur:'')+'</p>').join('')}
+const n=Math.floor(all.length*Math.min(1,(t-5.08)/3.47)),k=calm||t<9.85?0:Math.min(13,Math.floor((t-9.85)/.0408)+1);if(n!==kn){kn=n;o2.innerHTML=all.slice(0,n).split('\n').map((l,i,x)=>'<p>'+l+(i===x.length-1?cur:'')+'</p>').join('')}
 os.style.transform=k?`translateY(${-k/13*105}%)`:''}
 else if(t<15.8){if(ph<2){ph=2;os.remove();ini.hidden=false}
 const s='INITIATING...',c=t<10.75?0:Math.min(13,Math.floor((t-10.75)/.04));if(ip.dataset.c!=c){ip.dataset.c=c;ip.textContent=s.slice(0,c)||'\u00a0'}
-dial.style.transform=`rotate(${Math.floor((t-10.5)*8)*(Math.floor(t*1.3)%2?30:-45)}deg)`;ini.classList.toggle('open',t>14.25)}
+if(!calm)dial.style.transform=`rotate(${Math.floor((t-10.5)*8)*(Math.floor(t*1.3)%2?30:-45)}deg)`;ini.classList.toggle('open',t>14.25)}
 else if(t<16.35){if(ph<3){ph=3;menu();R.classList.add('roll')}if(t>16.13&&ph<4){ph=4;R.classList.remove('roll');R.classList.add('settle')}}
 else return end();
 raf=requestAnimationFrame(step)};raf=requestAnimationFrame(step)};
@@ -264,7 +269,7 @@ pick(n,true);if(wrap)sc.scrollTop=d>0?0:sc.scrollHeight;n.classList.contains('w'
 if(e.key==='Enter'&&typed){e.preventDefault();const c=typed;typed='';if(c==='whoami'){enter();location.hash='about'}else if(c==='hire')document.querySelector('a[href*="linkedin.com"]').click();else{bad();$('ps').textContent='> '+c+': not found. Try whoami or hire.'}return}
 if(/^[a-z]$/i.test(e.key)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){typed=(typed+e.key.toLowerCase()).slice(-16);$('ps').textContent='> '+typed}});
 $('snd').onclick=()=>{snd=!snd;if(snd)unlock();else if(fanG){hush();scroll(false);humSet()}$('snd').setAttribute('aria-pressed',snd);enter()};
-$('pw').onclick=()=>{if(R.classList.toggle('off')){job++;bend?.();fin?.();scroll(false);power()}else{power();if(calm)show(1);else{R.classList.add('booting');$('boot').textContent='';boot()}}};
+$('pw').onclick=()=>{if(R.classList.toggle('off')){job++;bend?.();fin?.();scroll(false);power()}else{power();R.classList.add('booting');$('boot').textContent='';boot()}};
 const WORDS='ROOTKIT EXPLOIT PAYLOAD MALWARE NETWORK SNIFFER SPOOFED PACKETS DECRYPT ENCRYPT HACKING BACKUPS BOTNETS PHISHED'.split(' '),J='!@#$%^&*-_=+|;:,./?~',rnd=n=>Math.floor(Math.random()*n),mix=a=>{for(let i=a.length;i>1;){const j=rnd(i--);[a[i],a[j]]=[a[j],a[i]]}return a},junk=n=>Array.from({length:n},()=>J[rnd(J.length)]).join('');
 let key,tries,lines;
 const say=(...t)=>{lines=[...lines,...t].slice(innerWidth<760?-2:-6);$('log').textContent=lines.map(x=>'>'+x).join('\n')+'\n>'};
@@ -277,6 +282,7 @@ else if(t===key){good();$('pwis').textContent=key;$('play').hidden=true;$('won')
 else{tries--;b.disabled=true;left();say(t,[...t].filter((c,i)=>c===key[i]).length+' of 7 letters match.');bad();if(!tries){say('Locked out. It was '+key+'.');document.querySelectorAll('.w').forEach(x=>x.disabled=true);$('again').hidden=false;pick(opts()[0],true);return}}
 const n=[...document.querySelectorAll('.w:not(:disabled)')];pick(n[0])});
 document.querySelectorAll('.deal').forEach(b=>b.onclick=()=>{deal();pick(opts()[0])});
-let seen=calm||location.hash.length>1;try{seen=seen||sessionStorage.on}catch{}
+// The start-up plays on every normal visit, with a still version for people who turn motion off. A link to one page, or the Back button, goes straight in.
+let seen=location.hash.length>1&&location.hash!=='#home';try{seen=seen||sessionStorage.on&&performance.getEntriesByType('navigation')[0]?.type==='back_forward'}catch{}
 show();if(!seen){R.classList.add('off','cold');const go=e=>{if(e.type==='keydown'&&['Shift','Control','Alt','Meta','Tab'].includes(e.key))return;if(e.target.closest?.('#snd'))return;const dr=!!e.target.closest?.('.direct');e.preventDefault();e.stopImmediatePropagation();removeEventListener('click',go,true);removeEventListener('keydown',go,true);R.classList.remove('off','cold');R.classList.add('booting');try{sessionStorage.on=1}catch{}if(dr){R.classList.remove('booting');power(1);show(1);fin?.();return}power();boot()};addEventListener('click',go,true);addEventListener('keydown',go,true)}}
 </script></body></html>
